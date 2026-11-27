@@ -955,3 +955,17 @@ body.locked { align-items: center; }
 .auth-form { grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); }
 .admin-panel { flex: 1 1 100%; margin-top: 0.4rem; border-top: 1px dashed var(--border-color); padding-top: 0.8rem; }
 .admin-panel summary { cursor: pointer; font-weight: 700; margin-bottom: 0.8rem; }
+
+/* ---------- Correctifs : respecter l'attribut hidden + champs mot de passe ---------- */
+[hidden] { display: none !important; }
+input[type="password"] {
+  width: 100%;
+  padding: 0.72rem 0.9rem;
+  border: 2px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-input);
+  color: var(--text-main);
+  font: inherit;
+}
+input[type="password"]:focus { border-color: var(--primary-color); background-color: var(--bg-surface); outline: none; }
+.auth-form .field-group { margin: 0; }
