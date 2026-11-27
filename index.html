@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Calculateur de pourboire et d'addition partagée avec suivi des serveurs en base de données SQLite et répartition mensuelle.">
+  <title>Calculateur de pourboire &amp; caisse mensuelle</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+  <script src="split.js" defer></script>
+  <script src="auth.js" defer></script>
+</head>
+<body class="locked">
+  <main class="app-shell">
+    <!-- Meilleur pourboire du mois -->
+    <section class="star-banner" aria-labelledby="star-title">
+      <header class="star-head">
+        <h2 id="star-title">Le plus gros pourboire du mois</h2>
+        <p id="star-month" class="star-month"></p>
+      </header>
+      <div id="star-body" class="star-body" aria-live="polite"></div>
+    </section>
+
+    <header class="app-header">
+      <p class="eyebrow">Gestion des additions &amp; pourboires</p>
+      <h1>Calculateur de pourboire &amp; caisse mensuelle</h1>
+      <p class="subtitle">Calculez la part par personne, attribuez le pourboire au serveur et répartissez le total du mois équitablement.</p>
+    </header>
+
+    <!-- Connexion -->
+    <section id="auth-card" class="auth-card" aria-label="Connexion">
+      <form id="login-form" class="auth-form" novalidate>
+        <h2 class="auth-title">Connexion</h2>
+        <p class="field-group">
+          <label for="login-username">Identifiant</label>
+          <input type="text" id="login-username" maxlength="30" autocomplete="username">
+        </p>
+        <p class="field-group">
+          <label for="login-password">Mot de passe</label>
+          <input type="password" id="login-password" maxlength="100" autocomplete="current-password">
+        </p>
+        <button type="submit" class="action-btn action-primary">Se connecter</button>
+        <small id="login-msg" class="field-error" role="alert"></small>
+      </form>
+
+      <form id="setup-form" class="auth-form" novalidate hidden>
+        <h2 class="auth-title">Première utilisation : créez le compte administrateur</h2>
+        <p class="field-group"><label for="setup-name">Nom complet</label><input type="text" id="setup-name" maxlength="100" autocomplete="name"></p>
+        <p class="field-group"><label for="setup-username">Identifiant</label><input type="text" id="setup-username" maxlength="30" autocomplete="username"></p>
+        <p class="field-group"><label for="setup-password">Mot de passe (8 caractères minimum)</label><input type="password" id="setup-password" maxlength="100" autocomplete="new-password"></p>
+        <p class="field-group"><label for="setup-confirm">Confirmer le mot de passe</label><input type="password" id="setup-confirm" maxlength="100" autocomplete="new-password"></p>
+        <button type="submit" class="action-btn action-primary">Créer le compte</button>
+        <small id="setup-msg" class="field-error" role="alert"></small>
+      </form>
+
+      <div id="auth-session" class="auth-session" hidden>
+        <p class="session-who">Connecté : <strong id="session-name"></strong></p>
+        <p class="session-mine" id="session-totals"></p>
+        <button type="button" id="logout-btn" class="reset-btn">Se déconnecter</button>
+        <details id="admin-panel" class="admin-panel" hidden>
+          <summary>Ajouter un serveur (administrateur)</summary>
+          <form id="account-form" class="auth-form" novalidate>
+            <p class="field-group"><label for="account-name">Nom complet</label><input type="text" id="account-name" maxlength="100"></p>
+            <p class="field-group"><label for="account-username">Identifiant</label><input type="text" id="account-username" maxlength="30" autocomplete="off"></p>
+            <p class="field-group"><label for="account-password">Mot de passe (8 caractères minimum)</label><input type="password" id="account-password" maxlength="100" autocomplete="new-password"></p>
+            <button type="submit" class="action-btn action-primary">Créer le compte</button>
+            <small id="account-msg" class="field-error" role="alert"></small>
+          </form>
+        </details>
+      </div>
+    </section>
+
+    <section class="calculator-card" aria-label="Calculateur de partage d'addition">
+      <!-- Colonne gauche : Formulaire de saisie -->
+      <form id="tip-form" class="inputs-panel" novalidate>
+        <p class="field-group">
+          <label for="servant-select">Nom du serveur / de la serveuse</label>
+          <select
+            id="servant-select"
+            name="servantSelect"
+            aria-label="Sélectionner le serveur ayant réalisé l'addition et encaissé le pourboire"
+          >
+            <option value="">Choisir un serveur...</option>
+            <option value="__other__">+ Ajouter un nouveau serveur...</option>
+          </select>
+          <input
+            type="text"
+            id="servant-custom-name"
+            name="servantCustomName"
+            maxlength="100"
+            placeholder="Saisir le nom du nouveau serveur..."
+            aria-label="Nom du nouveau serveur"
+            class="servant-custom-input"
+            hidden
+          >
+          <small id="servant-error" class="field-error" role="alert"></small>
+        </p>
+
+        <section class="bill-currency-row" aria-label="Montant et devise">
+          <p class="field-group">
+            <label for="bill-amount">Montant de l'addition</label>
+            <span class="input-wrapper">
+              <span id="currency-prefix" class="input-prefix" aria-hidden="true">€</span>
+              <input
+                type="number"
+                id="bill-amount"
+                name="billAmount"
+                min="0"
+                step="0.01"
+                inputmode="decimal"
+                placeholder="0,00"
+                aria-label="Montant total de l'addition"
+              >
+            </span>
+            <small id="bill-error" class="field-error" role="alert"></small>
+          </p>
+
+          <p class="field-group currency-group">
+            <label for="currency-select">Devise</label>
+            <select id="currency-select" name="currency" aria-label="Choisir la devise">
+              <option value="EUR" selected>€ — Euro (EUR)</option>
+              <option value="MAD">DH — Dirham (MAD)</option>
+              <option value="USD">$ — Dollar (USD)</option>
+            </select>
+          </p>
+        </section>
+
+        <fieldset class="tip-fieldset">
+          <legend>Pourcentage du pourboire</legend>
+          <ul class="tip-presets" aria-label="Pourcentages rapides de pourboire">
+            <li><button type="button" class="tip-btn" data-tip="5" aria-pressed="false">5 %</button></li>
+            <li><button type="button" class="tip-btn is-active" data-tip="10" aria-pressed="true">10 %</button></li>
+            <li><button type="button" class="tip-btn" data-tip="15" aria-pressed="false">15 %</button></li>
+            <li><button type="button" class="tip-btn" data-tip="20" aria-pressed="false">20 %</button></li>
+            <li class="custom-tip-item">
+              <input
+                type="number"
+                id="custom-tip"
+                name="customTip"
+                min="0"
+                max="100"
+                step="0.5"
+                inputmode="decimal"
+                placeholder="Autre %"
+                aria-label="Pourcentage de pourboire personnalisé"
+              >
+            </li>
+          </ul>
+          <small id="tip-error" class="field-error" role="alert"></small>
+        </fieldset>
+
+        <p class="field-group">
+          <label for="people-count">Nombre de personnes</label>
+          <span class="people-control">
+            <button type="button" id="decrease-people" class="step-btn" aria-label="Diminuer le nombre de personnes">−</button>
+            <input
+              type="number"
+              id="people-count"
+              name="peopleCount"
+              min="1"
+              step="1"
+              value="2"
+              inputmode="numeric"
+              aria-label="Nombre de personnes partageant l'addition"
+            >
+            <button type="button" id="increase-people" class="step-btn" aria-label="Augmenter le nombre de personnes">+</button>
+          </span>
+          <small id="people-error" class="field-error" role="alert"></small>
+        </p>
+
+        <section class="toggles-stack" aria-label="Options d'arrondi et de préférence">
+          <p class="toggle-row">
+            <label class="toggle-label" for="round-up">
+              <input type="checkbox" id="round-up" name="roundUp" aria-label="Arrondir la part par personne à l'entier supérieur">
+              <span>
+                <strong>Arrondir par personne</strong>
+                <small>Évite la petite monnaie en arrondissant à l'unité supérieure</small>
+              </span>
+            </label>
+          </p>
+
+          <p class="toggle-row">
+            <label class="toggle-label" for="register-preference">
+              <input type="checkbox" id="register-preference" name="registerPreference" checked aria-label="Enregistrer ces réglages comme préférence par défaut dans la base de données">
+              <span>
+                <strong>Enregistrer comme préférence</strong>
+                <small>Sauvegarde la devise, le % et l'arrondi comme réglages par défaut en base</small>
+              </span>
+            </label>
+          </p>
+        </section>
+      </form>
+
+      <!-- Colonne droite : Résultats en temps réel -->
+      <aside class="results-panel" aria-label="Résultats du calcul" aria-live="polite">
+        <article class="result-highlight">
+          <h2>Total par personne</h2>
+          <output id="total-per-person" for="bill-amount custom-tip people-count round-up" class="amount-hero">0,00 €</output>
+          <p class="result-note" id="split-summary">Pour 2 personnes (pourboire de 10 % inclus)</p>
+        </article>
+
+        <dl class="breakdown-list">
+          <section class="breakdown-row" aria-label="Pourboire par personne">
+            <dt>Pourboire / personne</dt>
+            <dd><output id="tip-per-person">0,00 €</output></dd>
+          </section>
+          <section class="breakdown-row" aria-label="Pourboire total">
+            <dt>Pourboire total</dt>
+            <dd><output id="tip-total">0,00 €</output></dd>
+          </section>
+          <section class="breakdown-row" aria-label="Addition totale avec pourboire">
+            <dt>Addition totale</dt>
+            <dd><output id="grand-total">0,00 €</output></dd>
+          </section>
+        </dl>
+
+        <menu class="results-actions">
+          <li>
+            <button type="button" id="copy-btn" class="action-btn action-secondary" disabled>Copier le résumé</button>
+          </li>
+          <li>
+            <button type="button" id="save-btn" class="action-btn action-secondary" disabled>Enregistrer en base</button>
+          </li>
+          <li class="full-action">
+            <button type="button" id="reset-btn" class="reset-btn">Réinitialiser</button>
+          </li>
+        </menu>
+      </aside>
+    </section>
+
+    <!-- Répartition mensuelle égale entre serveurs -->
+    <section class="monthly-card" aria-labelledby="monthly-title">
+      <header class="section-header">
+        <hgroup>
+          <h2 id="monthly-title">Caisse mensuelle &amp; partage équitable</h2>
+          <p class="section-subtitle">Total des pourboires encaissés sur le mois sélectionné et part égale par serveur.</p>
+        </hgroup>
+
+        <section class="monthly-controls" aria-label="Filtres de la répartition mensuelle">
+          <p class="inline-field">
+            <label for="month-filter">Mois</label>
+            <input type="month" id="month-filter" name="monthFilter" aria-label="Choisir le mois à analyser">
+          </p>
+          <p class="inline-field">
+            <label for="split-scope">Diviser entre</label>
+            <select id="split-scope" name="splitScope" aria-label="Choisir sur quels serveurs diviser le total mensuel">
+              <option value="active" selected>Serveurs actifs du mois</option>
+              <option value="all">Tous les serveurs enregistrés</option>
+            </select>
+          </p>
+        </section>
+      </header>
+
+      <p id="monthly-empty" class="history-empty">Aucun pourboire enregistré pour ce mois.</p>
+      <ul id="monthly-summary-grid" class="monthly-grid" aria-label="Totaux mensuels par devise"></ul>
+
+      <section id="servants-breakdown-wrap" class="servants-breakdown" hidden aria-label="Détail par serveur sur le mois">
+        <h3>Contribution &amp; part par serveur</h3>
+        <ul id="servants-breakdown-list" class="servants-list"></ul>
+      </section>
+    </section>
+
+    <!-- Journal des additions enregistrées en base -->
+    <section class="history-card" aria-labelledby="history-title">
+      <header class="history-header">
+        <h2 id="history-title">Journal des pourboires (Base SQLite)</h2>
+        <menu class="history-actions">
+          <li>
+            <button type="button" id="export-json-btn" class="history-tool-btn" hidden>Exporter .json</button>
+          </li>
+        </menu>
+      </header>
+      <p id="history-status" class="history-status" role="status" aria-live="polite"></p>
+      <p id="history-empty" class="history-empty">Aucune addition enregistrée dans la base de données pour le moment.</p>
+      <ul id="history-list" class="history-list" aria-label="Dernières additions enregistrées"></ul>
+    </section>
+
+    <section class="split-card" aria-labelledby="split-title">
+      <header><p class="eyebrow">Partage de dépenses</p><h2 id="split-title">Participants & remboursements</h2>
+      <p>Ajoutez les participants, puis saisissez les dépenses payées par chacun.</p></header>
+      <div class="split-columns">
+        <section><h3>Participants</h3>
+          <form id="participant-form"><label for="participant-name">Nom</label><div class="split-inline"><input id="participant-name" maxlength="80" required placeholder="Ex. Sara"><button type="submit">Ajouter</button></div></form>
+          <ul id="participants-list"></ul>
+        </section>
+        <section><h3>Nouvelle dépense</h3>
+          <form id="expense-form">
+            <label for="expense-title">Description</label><input id="expense-title" maxlength="120" required placeholder="Ex. Courses">
+            <label for="expense-payer">Payée par</label><select id="expense-payer" required></select>
+            <label for="expense-amount">Montant</label><input id="expense-amount" type="number" min="0.01" step="0.01" required placeholder="0,00">
+            <label for="expense-currency">Devise</label><select id="expense-currency"><option value="MAD">MAD (DH)</option><option value="EUR">EUR (€)</option><option value="USD">USD ($)</option></select>
+            <label for="split-mode">Répartition</label><select id="split-mode"><option value="equal">Égale</option><option value="custom">Personnalisée</option></select>
+            <fieldset><legend>Bénéficiaires</legend><div id="beneficiaries-list"></div></fieldset>
+            <button type="submit">Ajouter la dépense</button>
+          </form>
+        </section>
+      </div>
+      <h3>Dépenses</h3><ul id="expenses-list"></ul>
+      <h3>Soldes</h3><ul id="balances-list"></ul>
+      <h3>Remboursements minimaux</h3><ul id="settlements-list"></ul>
+      <div class="split-inline"><button type="button" id="export-summary">Exporter le récapitulatif (.txt)</button><button type="button" id="clear-split">Effacer les données de partage</button></div>
+      <textarea id="split-summary-text" rows="8" readonly aria-label="Récapitulatif copiable"></textarea>
+      <button type="button" id="copy-split-summary">Copier le récapitulatif</button>
+      <p id="split-status" role="status"></p>
+    </section>
+  </main>
+</body>
+</html>
