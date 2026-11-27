@@ -68,9 +68,6 @@ function createDatabase(dbPath = DEFAULT_DB_PATH) {
   const servantCols = db.prepare("PRAGMA table_info(servants)").all().map((c) => c.name);
   if (!servantCols.includes("pin_hash")) db.exec("ALTER TABLE servants ADD COLUMN pin_hash TEXT");
   if (!servantCols.includes("pin_salt")) db.exec("ALTER TABLE servants ADD COLUMN pin_salt TEXT");
-  if (!servantCols.includes("username")) db.exec("ALTER TABLE servants ADD COLUMN username TEXT");
-  if (!servantCols.includes("is_admin")) db.exec("ALTER TABLE servants ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0");
-  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_servants_username ON servants(username COLLATE NOCASE)");
   db.exec(`
     CREATE TABLE IF NOT EXISTS sessions (
       token_hash TEXT PRIMARY KEY,
@@ -169,7 +166,7 @@ function createDatabase(dbPath = DEFAULT_DB_PATH) {
   }
 
   function listServants() {
-    return db.prepare("SELECT id, name, created_at AS createdAt, (username IS NOT NULL) AS hasLogin FROM servants ORDER BY name ASC").all().map((r) => ({ ...r, hasLogin: Boolean(r.hasLogin) }));
+    return db.prepare("SELECT id, name, created_at AS createdAt, (pin_hash IS NOT NULL) AS hasPin FROM servants ORDER BY name ASC").all().map((r) => ({ ...r, hasPin: Boolean(r.hasPin) }));
   }
 
   function addTipEntry(payload) {
@@ -329,77 +326,59 @@ function createDatabase(dbPath = DEFAULT_DB_PATH) {
     };
   }
 
-  const USERNAME_RE = /^[a-zA-Z0-9._-]{3,30}$/;
-  const DUMMY_SALT = crypto.randomBytes(16).toString("hex");
+  /**
+   * Connexion d'un serveur. Premier accès : le code PIN saisi est enregistré (activation).
+   */
+  function login(servantId, pin) {
+    const id = Number(servantId);
+    const pinStr = String(pin || "");
+    if (!/^\d{4,8}$/.test(pinStr)) throw new Error("Le code PIN doit contenir 4 à 8 chiffres.");
 
-  function setupNeeded() {
-    return db.prepare("SELECT COUNT(*) AS n FROM servants WHERE is_admin = 1").get().n === 0;
-  }
+    const servant = db.prepare("SELECT id, name, pin_hash, pin_salt FROM servants WHERE id = ?").get(id);
+    if (!servant) throw new Error("Serveur introuvable.");
 
-  function validateCredentials(username, password) {
-    if (!USERNAME_RE.test(String(username || ""))) {
-      throw new Error("Identifiant : 3 à 30 caractères (lettres, chiffres, . _ -).");
-    }
-    const pw = String(password || "");
-    if (pw.length < 8 || pw.length > 100) throw new Error("Le mot de passe doit contenir au moins 8 caractères.");
-  }
-
-  /** Crée un compte (nouveau serveur ou serveur existant sans identifiant). */
-  function createAccount({ name, username, password, isAdmin = false }) {
-    validateCredentials(username, password);
-    const servant = getOrCreateServant(name);
-    const row = db.prepare("SELECT username FROM servants WHERE id = ?").get(servant.id);
-    if (row.username) throw new Error("Ce serveur a déjà un compte.");
-    if (db.prepare("SELECT 1 FROM servants WHERE username = ? COLLATE NOCASE").get(username)) {
-      throw new Error("Cet identifiant est déjà utilisé.");
-    }
-    const salt = crypto.randomBytes(16).toString("hex");
-    db.prepare("UPDATE servants SET username = ?, pin_hash = ?, pin_salt = ?, is_admin = ? WHERE id = ?")
-      .run(username, hashPin(String(password), salt), salt, isAdmin ? 1 : 0, servant.id);
-    return { id: servant.id, name: servant.name, username };
-  }
-
-  /** Connexion par identifiant + mot de passe. */
-  function login(username, password) {
-    const key = String(username || "").toLowerCase();
-    const state = attempts.get(key) || { count: 0, lockedUntil: 0 };
+    const state = attempts.get(id) || { count: 0, lockedUntil: 0 };
     if (state.lockedUntil > Date.now()) throw new Error("Trop d'essais. Réessayez dans une minute.");
 
-    const servant = db
-      .prepare("SELECT id, name, username, is_admin, pin_hash, pin_salt FROM servants WHERE username = ? COLLATE NOCASE")
-      .get(String(username || ""));
-    const given = Buffer.from(hashPin(String(password || ""), servant ? servant.pin_salt : DUMMY_SALT), "hex");
-    const ok = servant && crypto.timingSafeEqual(Buffer.from(servant.pin_hash, "hex"), given);
-
-    if (!ok) {
-      state.count += 1;
-      if (state.count >= MAX_ATTEMPTS) {
-        state.count = 0;
-        state.lockedUntil = Date.now() + LOCK_MS;
+    let activated = false;
+    if (!servant.pin_hash) {
+      const salt = crypto.randomBytes(16).toString("hex");
+      db.prepare("UPDATE servants SET pin_hash = ?, pin_salt = ? WHERE id = ?").run(hashPin(pinStr, salt), salt, id);
+      activated = true;
+    } else {
+      const expected = Buffer.from(servant.pin_hash, "hex");
+      const given = Buffer.from(hashPin(pinStr, servant.pin_salt), "hex");
+      if (!crypto.timingSafeEqual(expected, given)) {
+        state.count += 1;
+        if (state.count >= MAX_ATTEMPTS) {
+          state.count = 0;
+          state.lockedUntil = Date.now() + LOCK_MS;
+        }
+        attempts.set(id, state);
+        throw new Error("Code PIN incorrect.");
       }
-      attempts.set(key, state);
-      throw new Error("Identifiant ou mot de passe incorrect.");
     }
-    attempts.delete(key);
+    attempts.delete(id);
 
     const token = crypto.randomBytes(32).toString("hex");
     const expiresAt = new Date(Date.now() + SESSION_HOURS * 3600_000).toISOString();
     db.prepare("DELETE FROM sessions WHERE expires_at < ?").run(new Date().toISOString());
-    db.prepare("INSERT INTO sessions (token_hash, servant_id, expires_at) VALUES (?, ?, ?)").run(hashToken(token), servant.id, expiresAt);
-    return {
-      token,
-      servant: { id: servant.id, name: servant.name, username: servant.username, isAdmin: Boolean(servant.is_admin) },
-      maxAgeSeconds: SESSION_HOURS * 3600,
-    };
+    db.prepare("INSERT INTO sessions (token_hash, servant_id, expires_at) VALUES (?, ?, ?)").run(hashToken(token), id, expiresAt);
+    return { token, activated, servant: { id: servant.id, name: servant.name }, maxAgeSeconds: SESSION_HOURS * 3600 };
+  }
+
+  function registerServant(name, pin) {
+    const servant = getOrCreateServant(name);
+    return login(servant.id, pin);
   }
 
   function getSession(token) {
     if (!token) return null;
     const row = db
-      .prepare(`SELECT s.id, s.name, s.username, s.is_admin FROM sessions x INNER JOIN servants s ON s.id = x.servant_id
+      .prepare(`SELECT s.id, s.name FROM sessions x INNER JOIN servants s ON s.id = x.servant_id
                 WHERE x.token_hash = ? AND x.expires_at > ?`)
       .get(hashToken(token), new Date().toISOString());
-    return row ? { id: row.id, name: row.name, username: row.username, isAdmin: Boolean(row.is_admin) } : null;
+    return row ? { id: row.id, name: row.name } : null;
   }
 
   function logout(token) {
@@ -450,8 +429,7 @@ function createDatabase(dbPath = DEFAULT_DB_PATH) {
   return {
     db,
     login,
-    createAccount,
-    setupNeeded,
+    registerServant,
     getSession,
     logout,
     getTopEarners,
