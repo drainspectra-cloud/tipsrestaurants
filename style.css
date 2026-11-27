@@ -969,3 +969,45 @@ input[type="password"] {
 }
 input[type="password"]:focus { border-color: var(--primary-color); background-color: var(--bg-surface); outline: none; }
 .auth-form .field-group { margin: 0; }
+
+/* ---------- Accueil : serveur animé (visible seulement avant la connexion) ---------- */
+.welcome { display: none; }
+body.locked .welcome {
+  display: block;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  border: 10px solid #5a3a22;
+  outline: 2px solid var(--brass);
+  outline-offset: -4px;
+  box-shadow: var(--shadow-lg);
+  background: #3a0d16;
+}
+.welcome svg { display: block; width: 100%; height: auto; max-height: 70vh; }
+
+@media (min-width: 900px) {
+  body.locked .app-shell { max-width: 1060px; display: grid; grid-template-columns: 1.05fr 1fr; gap: 1.5rem; align-items: center; }
+  body.locked .app-header { grid-column: 1 / -1; }
+}
+
+.waiter { animation: breathe 4s ease-in-out infinite; }
+.tray { animation: bob 3.2s ease-in-out infinite; }
+.lamp { animation: swing 6s ease-in-out infinite; }
+.lamp-b { animation-duration: 7.5s; animation-delay: -2s; }
+.eye { transform-box: fill-box; transform-origin: center; animation: blink 5s infinite; }
+.steam { opacity: 0; animation: steam 3.2s ease-out infinite; }
+.steam.s2 { animation-delay: 1s; }
+.steam.s3 { animation-delay: 2s; }
+.spark { animation: twinkle 3s ease-in-out infinite; }
+.spark.d2 { animation-delay: .8s; } .spark.d3 { animation-delay: 1.6s; } .spark.d4 { animation-delay: 2.2s; }
+
+@keyframes breathe { 50% { transform: translateY(-2px); } }
+@keyframes bob { 50% { transform: translateY(-4px) rotate(-1deg); } }
+@keyframes swing { 0%, 100% { transform: rotate(2.5deg); } 50% { transform: rotate(-2.5deg); } }
+@keyframes blink { 0%, 92%, 100% { transform: scaleY(1); } 96% { transform: scaleY(.1); } }
+@keyframes steam { 0% { opacity: 0; transform: translateY(8px); } 35% { opacity: .75; } 100% { opacity: 0; transform: translateY(-16px); } }
+@keyframes twinkle { 0%, 100% { opacity: .15; } 50% { opacity: 1; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .waiter, .tray, .lamp, .eye, .steam, .spark { animation: none; }
+  .steam { opacity: .5; }
+}
